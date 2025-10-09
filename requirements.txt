@@ -1,0 +1,15 @@
+langchain
+langchain-openai
+langchain-chroma
+langchain-community
+pypdf
+python-dotenv
+unstructured
+pdfminer.six
+chromadb
+gradio
+tqdm
+python-docx
+docx2txt
+pandas
+openpyxl
