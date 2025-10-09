@@ -12,13 +12,18 @@ jobs:
       - name: Checkout repo
         uses: actions/checkout@v4
 
-      - name: Install Hugging Face CLI
+      - name: Install Hugging Face Hub
         run: pip install huggingface_hub
+
+      - name: Authenticate to Hugging Face
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          echo "$HF_TOKEN" | hf auth login --token
 
       - name: Deploy to Hugging Face Space
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
         run: |
-          huggingface-cli login --token $HF_TOKEN
-          huggingface-cli repo create rag-company-data --type=space --sdk=gradio --yes
-          huggingface-cli upload ./ --repo-id promptsikho/rag-company-data --repo-type space --token $HF_TOKEN
+          hf repo create promptsikho/company-doc-chatbot --type=space --sdk=gradio --yes || true
+          hf upload ./ --repo-id promptsikho/company-doc-chatbot --repo-type=space --token $HF_TOKEN
