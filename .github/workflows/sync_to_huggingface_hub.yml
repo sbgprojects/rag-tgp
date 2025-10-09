@@ -1,22 +1,24 @@
-name: Sync to Hugging Face hub
+name: Deploy to Hugging Face Spaces
+
 on:
   push:
-    branches: [main]
-
-  # to run this workflow manually from the Actions tab
-  workflow_dispatch:
+    branches:
+      - main
 
 jobs:
-  sync-to-hub:
+  deploy:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v3
-        with:
-          fetch-depth: 0
-          lfs: true
-      - name: Push to hub
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Install Hugging Face CLI
+        run: pip install huggingface_hub
+
+      - name: Deploy to Hugging Face Space
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
         run: |
-            git remote add space https://promptsikho:$HF_TOKEN@huggingface.co/spaces/promptsikho/rag-company-data
-            git push --force space main
+          huggingface-cli login --token $HF_TOKEN
+          huggingface-cli repo create rag-company-data --type=space --sdk=gradio --yes
+          huggingface-cli upload ./ --repo-id promptsikho/rag-company-data --repo-type space --token $HF_TOKEN
