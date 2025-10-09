@@ -27,14 +27,19 @@ jobs:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
         run: |
           echo "🚀 Deploying to Hugging Face Space: promptsikho/company-doc-chatbot"
-          hf repo create promptsikho/company-doc-chatbot --type=space --sdk=gradio --yes || true
+
+          # Create the space (ignore error if already exists)
+          huggingface-cli repo create promptsikho/company-doc-chatbot \
+            --type space \
+            --sdk gradio \
+            --yes || true
 
           echo "🧹 Skipping large files (>10MB) and git directories..."
           find . -type f -size +10M -exec echo "⚠️ Skipping {} (too large)" \;
 
           echo "⬆️ Uploading project files..."
-          hf upload ./ \
-            --repo-id promptsikho/company-doc-chatbot \
+          huggingface-cli upload ./ \
+            --repo promptsikho/company-doc-chatbot \
             --repo-type space \
             --token $HF_TOKEN \
             --exclude ".git/*" \
