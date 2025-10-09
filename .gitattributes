@@ -5,3 +5,17 @@
 *.xlsx filter=lfs diff=lfs merge=lfs -text
 *.ppt filter=lfs diff=lfs merge=lfs -text
 *.pptx filter=lfs diff=lfs merge=lfs -text
+*.xlw filter=lfs diff=lfs merge=lfs -text
+*.xld filter=lfs diff=lfs merge=lfs -text
+*.xlk filter=lfs diff=lfs merge=lfs -text
+*.xlv filter=lfs diff=lfs merge=lfs -text
+*.xlsm filter=lfs diff=lfs merge=lfs -text
+*.xltx filter=lfs diff=lfs merge=lfs -text
+*.xltm filter=lfs diff=lfs merge=lfs -text
+*.xlt filter=lfs diff=lfs merge=lfs -text
+*.xlam filter=lfs diff=lfs merge=lfs -text
+*.xll filter=lfs diff=lfs merge=lfs -text
+*.xlm filter=lfs diff=lfs merge=lfs -text
+*.xlc filter=lfs diff=lfs merge=lfs -text
+*.xlsb filter=lfs diff=lfs merge=lfs -text
+*.xla filter=lfs diff=lfs merge=lfs -text
