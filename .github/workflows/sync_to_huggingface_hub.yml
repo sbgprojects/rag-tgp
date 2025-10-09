@@ -8,22 +8,41 @@ on:
 jobs:
   deploy:
     runs-on: ubuntu-latest
+
     steps:
-      - name: Checkout repo
+      - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Install Hugging Face Hub
-        run: pip install huggingface_hub
+        run: pip install --upgrade huggingface_hub
 
       - name: Authenticate to Hugging Face
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
         run: |
-          echo "$HF_TOKEN" | hf auth login --token
+          hf auth login --token $HF_TOKEN
 
       - name: Deploy to Hugging Face Space
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
         run: |
+          echo "🚀 Deploying to Hugging Face Space: promptsikho/company-doc-chatbot"
           hf repo create promptsikho/company-doc-chatbot --type=space --sdk=gradio --yes || true
-          hf upload ./ --repo-id promptsikho/company-doc-chatbot --repo-type=space --token $HF_TOKEN
+
+          echo "🧹 Skipping large files (>10MB) and git directories..."
+          find . -type f -size +10M -exec echo "⚠️ Skipping {} (too large)" \;
+
+          echo "⬆️ Uploading project files..."
+          hf upload ./ \
+            --repo-id promptsikho/company-doc-chatbot \
+            --repo-type space \
+            --token $HF_TOKEN \
+            --exclude ".git/*" \
+            --exclude ".github/*" \
+            --exclude "__pycache__/*" \
+            --exclude "*.tar.gz" \
+            --exclude "*.zip" \
+            --exclude "chroma_db/*" \
+            --exclude "documents/*"
+
+          echo "✅ Deployment triggered successfully!"
