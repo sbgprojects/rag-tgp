@@ -17,4 +17,6 @@ jobs:
       - name: Push to hub
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
-        run: git push --force https://promptsikho:$HF_TOKEN@huggingface.co/spaces/promptsikho/rag-company-data main
+        run: |
+            git remote add space https://promptsikho:$HF_TOKEN@huggingface.co/spaces/promptsikho/rag-company-data
+            git push --force space main
