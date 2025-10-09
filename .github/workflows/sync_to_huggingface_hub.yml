@@ -1,34 +1,20 @@
-name: Sync to Hugging Face Spaces
-
+name: Sync to Hugging Face hub
 on:
   push:
-    branches:
-      - main
+    branches: [main]
+
+  # to run this workflow manually from the Actions tab
   workflow_dispatch:
 
 jobs:
-  sync-to-hf:
+  sync-to-hub:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repo (including history)
-        uses: actions/checkout@v3
+      - uses: actions/checkout@v3
         with:
           fetch-depth: 0
           lfs: true
-
-      - name: Check for large files (>10MB)
-        id: check_size
-        uses: ActionsDesk/lfs-warning@v2.0
-        with:
-          filesizelimit: 10485760  # 10 MB
-
-      - name: Push to Hugging Face Space
-        if: steps.check_size.outcome != 'failure'
+      - name: Push to hub
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
-        run: |
-          git config --global user.name "github-actions[bot]"
-          git config --global user.email "github-actions[bot]@users.noreply.github.com"
-
-          git remote add space https://huggingface.co/spaces/promptsikho/company-doc-chatbot
-          git push https://promptsikho:$HF_TOKEN@huggingface.co/spaces/promptsikho/company-doc-chatbot main
+        run: git push --force https://promptsikho:$HF_TOKEN@huggingface.co/spaces/promptsikho/rag-company-data main
