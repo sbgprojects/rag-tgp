@@ -660,4 +660,5 @@ if __name__ == "__main__":
         print(f"\n❌ Application failed to start. Please check app.log for details.")
         if "OPENAI_API_KEY" not in os.environ:
             print("⚠️  OPENAI_API_KEY environment variable is not set")
+            print("Key is not set")
         raise
