@@ -12,8 +12,8 @@ from index_documents import index_all_documents
 # ---------- CONFIG ----------
 load_dotenv()
 CHROMA_DIR = "./chroma_db"
-# Default chat model; allow override via env var OPENAI_MODEL
-MODEL_NAME = os.getenv("OPENAI_MODEL", "gpt-5-mini")
+# Using GPT-4 Turbo for better performance and feature support
+MODEL_NAME = os.getenv("OPENAI_MODEL", "gpt-4-turbo")
 # ----------------------------
 
 
@@ -149,45 +149,42 @@ def create_qa_chain(vectordb):
     """
     Create an enhanced Retrieval-Augmented QA chain with better context handling.
     """
-    # Enhanced retriever with ChromaDB-compatible parameters
+    # Enhanced retriever with MMR for diverse results
     retriever = vectordb.as_retriever(
-        search_type="similarity",
+        search_type="mmr",  # Use Maximal Marginal Relevance for better diversity
         search_kwargs={
-            "k": 6  # Number of documents to retrieve
-            # Removed score_threshold as it's not supported in direct query
-            # Removed filter as it was causing issues
+            "k": 8,  # Retrieve more documents initially
+            "fetch_k": 20,  # Consider more documents for MMR
+            "lambda_mult": 0.5  # Balance between relevance and diversity
         }
     )
 
-    template = """You are an expert assistant for company data analysis. Use the following pieces of context to answer the question at the end.
-    If you don't know the answer, just say that you don't know, don't try to make up an answer.
-    
-    Context information is below.
-    ---------------------
-    {context}
-    ---------------------
-    
-    Based on the above context, answer the following question in detail. 
-    If the context is not enough to answer then, say "I don't have enough information to answer this question."
+    template = """You are a senior financial analyst. Provide a direct and concise answer to the financial question based on the context below.
+
+    Context: {context}
     
     Question: {question}
     
-    Provide a detailed answer, including any relevant numbers, dates, or specific details from the context.
-    If the question requires comparing multiple pieces of information, analyze them together.
-    
-    Answer:"""
+    Answer: """
 
     prompt = PromptTemplate(
         template=template,
         input_variables=["context", "question"]
     )
 
-    # Configure the model with essential parameters only
+    # Configure the model with optimized parameters for GPT-4 Turbo
     llm = ChatOpenAI(
         model=MODEL_NAME,
+        temperature=0.1,  # Lower temperature for more focused, deterministic responses
         max_tokens=2000,  # Maximum length of the response
-        request_timeout=45,  # Request timeout in seconds
-        max_retries=3  # Number of retries on failure
+        request_timeout=60,  # Increased timeout for complex queries
+        max_retries=3,  # Number of retries on failure
+        model_kwargs={
+            "top_p": 0.95,  # Controls diversity, higher means more diverse
+            "frequency_penalty": 0.1,  # Slightly reduce repetition
+            "presence_penalty": 0.1,   # Encourage using information from context
+            "stop": None  # No stop sequences
+        }
     )
 
     # Create the QA chain with streaming

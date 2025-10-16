@@ -1,6 +1,7 @@
 import os
 import glob
 import time
+import sys
 from tqdm import tqdm
 import pandas as pd
 from langchain_core.documents import Document
@@ -12,6 +13,7 @@ from langchain_community.document_loaders import (
     UnstructuredMarkdownLoader,
     JSONLoader,
 )
+from langchain_community.vectorstores.utils import filter_complex_metadata
 from langchain.text_splitter import RecursiveCharacterTextSplitter
 from langchain_chroma import Chroma
 from langchain_openai import OpenAIEmbeddings
@@ -21,18 +23,21 @@ from dotenv import load_dotenv
 load_dotenv()
 DOCS_DIR = "./documents"
 CHROMA_DIR = "./chroma_db"
-CHUNK_SIZE = 1200  # Increased for better context
-CHUNK_OVERLAP = 200  # Increased for better context continuity
+# Chunking configuration
+CHUNK_SIZE = 800  # Smaller chunks for more focused context
+CHUNK_OVERLAP = 150  # Increased overlap for better context continuity
 LOADING_BATCH_SIZE = 5  # Number of files to process in each loading batch
-INDEXING_BATCH_SIZE = 50  # Reduced for better memory management
+INDEXING_BATCH_SIZE = 30  # Smaller batch size for better memory management
 
 # Text cleaning patterns
 import re
 CLEANING_PATTERNS = [
     (r'\s+', ' '),  # Replace multiple spaces with single space
-    (r'\n+', '\n'),  # Replace multiple newlines with single newline
-    (r'[\u200b-\u200f\u2028-\u202f\u205f\u2060\u3000]', ''),  # Remove various space characters
+    (r'\n{3,}', '\n\n'),  # Replace 3+ newlines with double newline
+    (r'[\u200b-\u200f\u2028-\u202f\u205f\u2060\u3000]', ' '),  # Replace special spaces with normal space
     (r'\xa0', ' '),  # Replace non-breaking spaces
+    (r'\u2022', '•'),  # Preserve bullet points
+    (r'\u2013|\u2014', '-'),  # Normalize different dash types
 ]
 # ----------------------------
 
@@ -45,25 +50,108 @@ def clean_text(text: str) -> str:
         text = re.sub(pattern, replacement, text)
     return text.strip()
 
-def excel_loader(file_path: str) -> list[Document]:
-    """A custom loader for Excel files that uses pandas with better formatting."""
-    try:
-        df = pd.read_excel(file_path, engine='openpyxl')
-        # Convert each row to a more readable format
-        content_parts = []
-        for _, row in df.iterrows():
-            row_content = []
-            for col, val in row.items():
-                if pd.notna(val):
-                    row_content.append(f"{col}: {val}")
-            if row_content:
-                content_parts.append(" | ".join(row_content))
+def _extract_financial_metadata(df: pd.DataFrame) -> dict:
+    """Extract financial metadata from DataFrame columns."""
+    metadata = {
+        "financial_indicators": [],
+        "time_periods": [],
+        "contains_currency": False,
+        "contains_percentages": False,
+        "row_count": len(df)
+    }
+    
+    # Common financial indicators and their variations
+    financial_terms = [
+        'revenue', 'income', 'expense', 'profit', 'loss', 'ebitda', 'cash flow',
+        'balance sheet', 'p&l', 'income statement', 'assets', 'liabilities',
+        'equity', 'roi', 'roa', 'roe', 'margin', 'debt', 'inventory', 'cogs',
+        'gross profit', 'operating profit', 'net profit', 'ebit', 'eps',
+        'dividend', 'depreciation', 'amortization', 'turnover'
+    ]
+    
+    # Check columns for financial indicators and data types
+    for col in df.columns:
+        col_str = str(col).lower()
         
-        content = "\n".join(content_parts)
-        return [Document(page_content=clean_text(content))]
+        # Detect financial indicators in column names
+        for term in financial_terms:
+            if term in col_str and term not in metadata["financial_indicators"]:
+                metadata["financial_indicators"].append(term)
+        
+        # Detect time periods (years, quarters, months)
+        if any(x in col_str for x in ['year', 'quarter', 'month', 'date', 'period']):
+            metadata["time_periods"].append(str(col))
+        
+        # Check for currency values
+        if df[col].dtype in ['float64', 'int64'] and df[col].abs().max() > 1000:
+            metadata["contains_currency"] = True
+        
+        # Check for percentage values
+        if any('%' in str(x).lower() for x in df[col].dropna().head(10)):
+            metadata["contains_percentages"] = True
+    
+    return metadata
+
+def excel_loader(file_path: str) -> list[Document]:
+    """A specialized loader for financial Excel files with enhanced metadata."""
+    try:
+        # Read all sheets if multiple exist
+        xls = pd.ExcelFile(file_path, engine='openpyxl')
+        documents = []
+        
+        for sheet_name in xls.sheet_names:
+            try:
+                df = pd.read_excel(xls, sheet_name=sheet_name, engine='openpyxl')
+                
+                # Clean column names and drop empty rows/columns
+                df = df.dropna(how='all').dropna(axis=1, how='all')
+                df.columns = [str(col).strip() for col in df.columns]
+                
+                # Skip empty dataframes
+                if df.empty:
+                    continue
+                
+                # Extract financial metadata
+                metadata = _extract_financial_metadata(df)
+                metadata.update({
+                    "source": os.path.basename(file_path),
+                    "sheet_name": sheet_name,
+                    "content_type": "financial_data",
+                    "file_type": "excel",
+                    "columns": list(df.columns)
+                })
+                
+                # Format the table with financial context
+                table_str = df.to_markdown(index=False, tablefmt="github")
+                
+                # Add financial context header
+                financial_context = []
+                if metadata["financial_indicators"]:
+                    financial_context.append("Financial indicators: " + 
+                                         ", ".join(metadata["financial_indicators"]))
+                if metadata["time_periods"]:
+                    financial_context.append("Time periods: " + 
+                                          ", ".join(metadata["time_periods"]))
+                
+                header = f"Financial Data: {os.path.basename(file_path)} - {sheet_name}\n"
+                if financial_context:
+                    header += "\n".join(financial_context) + "\n\n"
+                
+                # Create document with enhanced financial context
+                doc = Document(
+                    page_content=header + table_str,
+                    metadata=metadata
+                )
+                documents.append(doc)
+                
+            except Exception as e:
+                print(f"  [WARNING] Error processing sheet '{sheet_name}': {str(e)[:100]}")
+                continue
+        
+        return documents
+    
     except Exception as e:
-        print(
-            f"  [ERROR] Failed to load Excel file {os.path.basename(file_path)}: {e}")
+        print(f"  [ERROR] Failed to load Excel file {os.path.basename(file_path)}: {str(e)[:200]}")
         return []
 
 
@@ -373,6 +461,26 @@ def process_indexing_batch(chunks_batch: list[Document], vector_store: Chroma = 
         vector_store.add_documents(chunks_batch)
         return vector_store
 
+def clean_document_metadata(doc: Document) -> Document:
+    """Clean document metadata by removing any complex types."""
+    if not hasattr(doc, 'metadata') or not doc.metadata:
+        return doc
+    
+    cleaned_metadata = {}
+    for key, value in doc.metadata.items():
+        # Only keep simple types that Chroma can handle
+        if isinstance(value, (str, int, float, bool)) or value is None:
+            cleaned_metadata[key] = value
+        # Convert lists to strings
+        elif isinstance(value, (list, tuple, set)):
+            cleaned_metadata[key] = str(value)
+        # Convert dictionaries to strings
+        elif isinstance(value, dict):
+            cleaned_metadata[key] = str(value)
+    
+    doc.metadata = cleaned_metadata
+    return doc
+
 def build_or_load_index(chunks: list[Document], persist_dir=CHROMA_DIR, force_rebuild: bool = False):
     """Builds a new Chroma index in batches or loads an existing one."""
     if not chunks:
@@ -420,14 +528,17 @@ def build_or_load_index(chunks: list[Document], persist_dir=CHROMA_DIR, force_re
             
             if vectordb is None:
                 # First batch - create a new vector store
+                # Clean metadata before creating the vector store
+                cleaned_batch = [clean_document_metadata(doc) for doc in batch]
                 vectordb = Chroma.from_documents(
-                    documents=batch,
+                    documents=cleaned_batch,
                     embedding=embeddings,
                     persist_directory=persist_dir
                 )
             else:
-                # Add to existing vector store
-                vectordb.add_documents(batch)
+                # Clean and add to existing vector store
+                cleaned_batch = [clean_document_metadata(doc) for doc in batch]
+                vectordb.add_documents(cleaned_batch)
             
             # Persist after each batch
             if hasattr(vectordb, 'persist'):
@@ -455,31 +566,84 @@ def build_or_load_index(chunks: list[Document], persist_dir=CHROMA_DIR, force_re
 
 def index_all_documents(force_rebuild: bool = False):
     """The main function to orchestrate the document indexing process."""
-    print("--- Starting Document Indexing Pipeline ---")
+    print("\n--- Starting Document Indexing Pipeline ---\n")
     
-    # Load documents
-    docs = load_all_documents(DOCS_DIR)
-    if not docs:
-        print("\n[WARN] No documents were loaded. Aborting indexing pipeline.")
+    try:
+        # Check if we need to rebuild the index
+        if not force_rebuild and _has_valid_chroma_dir(CHROMA_DIR):
+            print("Found existing Chroma index. Loading...")
+            try:
+                vectordb = Chroma(
+                    persist_directory=CHROMA_DIR,
+                    embedding_function=OpenAIEmbeddings(
+                        model="text-embedding-3-large",
+                        chunk_size=50,
+                        max_retries=5,
+                        request_timeout=30
+                    )
+                )
+                # Verify the collection has documents
+                if hasattr(vectordb, '_collection') and vectordb._collection is not None:
+                    doc_count = vectordb._collection.count()
+                    if doc_count > 0:
+                        print(f"Successfully loaded Chroma index with {doc_count} documents")
+                        return vectordb
+                print("Existing index is empty or invalid. Rebuilding...")
+            except Exception as e:
+                print(f"Error loading existing index: {str(e)}. Rebuilding...")
+        
+        # Ensure documents directory exists
+        if not os.path.exists(DOCS_DIR) or not os.path.isdir(DOCS_DIR):
+            raise FileNotFoundError(f"Documents directory not found: {DOCS_DIR}")
+            
+        print("Loading and processing documents...")
+        documents = load_all_documents()
+        
+        if not documents:
+            raise ValueError("No valid documents found to index. Please check your documents directory.")
+            
+        print(f"Successfully loaded {len(documents)} documents")
+        print("Splitting documents into chunks...")
+        chunks = split_documents(documents)
+        
+        if not chunks:
+            raise ValueError("No valid text chunks were generated from the documents.")
+            
+        print(f"Building vector store with {len(chunks)} chunks...")
+        vectordb = build_or_load_index(chunks, force_rebuild=True)  # Always rebuild if we get here
+        
+        if vectordb is None:
+            raise RuntimeError("Failed to build vector store. Check for errors above.")
+            
+        print("\n✅ Document Indexing Complete!")
+        print(f"   - Documents processed: {len(documents)}")
+        print(f"   - Total chunks: {len(chunks)}")
+        print(f"   - Vector store location: {os.path.abspath(CHROMA_DIR)}\n")
+        return vectordb
+        
+    except Exception as e:
+        print(f"\n❌ Error during document indexing: {str(e)}")
+        print("\nTroubleshooting steps:")
+        print("1. Verify your documents are in the 'documents' directory")
+        print("2. Check that your documents are in a supported format")
+        print("3. Ensure your OpenAI API key is valid and has sufficient quota")
+        print("4. Check the full error log in app.log")
+        import traceback
+        traceback.print_exc()
         return None
-    
-    # Split documents into chunks
-    chunks = split_documents(docs)
-    if not chunks:
-        print("\n[ERROR] No chunks were generated from the documents.")
-        return None
-    
-    # Build the vector store
-    vectordb = build_or_load_index(chunks, force_rebuild=force_rebuild)
-    if vectordb is None:
-        print("\n[ERROR] Failed to build vector store.")
-        return None
-    
-    print("\n--- Document Indexing Pipeline Completed Successfully ---")
-    return vectordb
-
 
 if __name__ == "__main__":
     # To force a full rebuild, set the FORCE_REBUILD environment variable to "1"
     force = os.getenv("FORCE_REBUILD", "0") == "1"
-    index_all_documents(force_rebuild=force)
+    
+    print("Starting document indexing...")
+    vectordb = index_all_documents(force_rebuild=force)
+    
+    if vectordb is not None:
+        print("\n✅ Document indexing completed successfully!")
+        if hasattr(vectordb, '_collection') and vectordb._collection is not None:
+            print(f"   - Documents indexed: {vectordb._collection.count()}")
+        print(f"   - Vector store location: {os.path.abspath(CHROMA_DIR)}")
+    else:
+        print("\n❌ Document indexing failed. Please check the error messages above.")
+        sys.exit(1)
